@@ -11,10 +11,12 @@ export interface BrokerConfig {
   allowInterruptible: boolean;
   /** Aging: a job gains one priority level per this many minutes of waiting. */
   agingMinutesPerLevel: number;
-  /** Fairness: soft per-team share of the max fleet GPUs while the queue is deep. */
+  /** Fairness: soft per-team share of the current fleet's GPUs while the queue is deep. */
   teamSoftCapShare: number;
   /** Fairness cap only applies when more than this many jobs are queued. */
   teamCapQueueDepth: number;
+  /** Node slots an over-cap team may never launch into (kept free for other teams). */
+  fairnessReservedNodes: number;
   /** Backoff after CapacityUnavailable: base and max, in seconds. */
   backoffBaseSeconds: number;
   backoffMaxSeconds: number;
@@ -30,6 +32,7 @@ export const DEFAULT_CONFIG: BrokerConfig = {
   agingMinutesPerLevel: 60,
   teamSoftCapShare: 0.5,
   teamCapQueueDepth: 5,
+  fairnessReservedNodes: 2,
   backoffBaseSeconds: 60,
   backoffMaxSeconds: 15 * 60,
   outagesEnabled: true,

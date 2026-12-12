@@ -2,7 +2,7 @@ import type { BrokerConfig } from '../config.js';
 import type { BrokerNode, Job } from '../domain/types.js';
 import { CapacityUnavailableError, NodeLimitExceededError } from '../provider/errors.js';
 import { PROVIDER_LIMITS } from '../provider/limits.js';
-import { NODE_TYPES, type NodeType } from '../provider/catalog.js';
+import type { NodeType } from '../provider/catalog.js';
 import { bestFit, chooseNodeType, wantsInterruptible, type NodeSlot } from './placement.js';
 import { orderQueue } from './queueOrder.js';
 
@@ -22,16 +22,17 @@ export interface SchedulerContext {
   onLaunchSucceeded(): void;
 }
 
-const MAX_FLEET_GPUS = PROVIDER_LIMITS.maxAliveNodes * Math.max(...NODE_TYPES.map((t) => t.gpus));
-
 /**
  * One scheduling pass. It is cheap and idempotent, so the broker runs it after every
  * event and API call instead of tracking what changed.
  *
  *  1. Order the queue by priority + aging.
- *  2. Fairness: while more than `teamCapQueueDepth` jobs wait, a team already holding
- *     `teamSoftCapShare` of the max fleet is deferred to the end of the pass. Deferred
- *     jobs may still use free GPUs, but only launch nodes if nobody else is waiting.
+ *  2. Fairness, only while more than `teamCapQueueDepth` jobs wait: a team holding
+ *     at least `teamSoftCapShare` of the current fleet's GPUs (running + reserved) is
+ *     "over share". Its jobs go after everyone else's in the pass; they may fill GPUs
+ *     that are free anyway, launch nodes only if no other team is left waiting, and
+ *     never launch into the last `fairnessReservedNodes` node slots, so a team that
+ *     shows up during someone's burst can always get a node within one boot time.
  *  3. Each job goes to the best-fit ready node, else is reserved on a booting node
  *     (so one launch is not repeated every pass), else triggers a launch.
  */
@@ -49,17 +50,22 @@ export class Scheduler {
     for (const a of this.ctx.openAllocations()) teamGpus.set(a.team, (teamGpus.get(a.team) ?? 0) + a.gpus);
 
     const deep = queued.length > cfg.teamCapQueueDepth;
-    const cap = cfg.teamSoftCapShare * MAX_FLEET_GPUS;
     const ordered = orderQueue(queued, now, cfg.agingMinutesPerLevel);
-    const pending = new Set(ordered.map((j) => j.id));
-    const deferred: Job[] = [];
+    const startedNow = new Set<string>();
+    const reservedFrom = PROVIDER_LIMITS.maxAliveNodes - cfg.fairnessReservedNodes;
     let launchesBlocked = this.ctx.launchesBlocked();
-    let othersWaiting = false;
+
+    const overShare = (team: string): boolean => {
+      if (!deep) return false;
+      const fleet = slots.reduce((sum, s) => sum + s.gpus, 0);
+      return fleet > 0 && (teamGpus.get(team) ?? 0) >= cfg.teamSoftCapShare * fleet;
+    };
 
     const place = (job: Job, mayLaunch: boolean): boolean => {
       const ready = bestFit(slots.filter((s) => s.status === 'ready'), job, cfg.isolationMode, cfg.allowInterruptible);
       if (ready) {
         this.ctx.startJob(job, ready.id);
+        startedNow.add(job.id);
         this.reserve(ready, job);
         return true;
       }
@@ -69,9 +75,13 @@ export class Scheduler {
         return true;
       }
       if (!mayLaunch || launchesBlocked) return false;
+      if (overShare(job.team) && this.ctx.aliveNodes().length >= reservedFrom) return false;
 
+      // Size the node for the whole compatible backlog (including jobs reserved on
+      // booting nodes): when a burst arrives one job at a time, capacity then grows
+      // gpu-s -> gpu-m -> gpu-l instead of one small node per submission.
       const demand = ordered
-        .filter((o) => pending.has(o.id) && this.compatible(o, job, cfg))
+        .filter((o) => !startedNow.has(o.id) && this.compatible(o, job, cfg))
         .reduce((sum, o) => sum + o.gpus, 0);
       const type = chooseNodeType(job, demand);
       if (!this.makeRoomForLaunch(slots)) return false;
@@ -96,21 +106,19 @@ export class Scheduler {
       }
     };
 
+    const tryPlace = (job: Job, mayLaunch: boolean): boolean => {
+      if (!place(job, mayLaunch)) return false;
+      teamGpus.set(job.team, (teamGpus.get(job.team) ?? 0) + job.gpus);
+      return true;
+    };
+
+    const deferred: Job[] = [];
+    let othersWaiting = false;
     for (const job of ordered) {
-      if (deep && (teamGpus.get(job.team) ?? 0) >= cap) {
-        deferred.push(job);
-        continue;
-      }
-      if (place(job, true)) {
-        pending.delete(job.id);
-        teamGpus.set(job.team, (teamGpus.get(job.team) ?? 0) + job.gpus);
-      } else {
-        othersWaiting = true;
-      }
+      if (overShare(job.team)) deferred.push(job);
+      else if (!tryPlace(job, true)) othersWaiting = true;
     }
-    for (const job of deferred) {
-      if (place(job, !othersWaiting)) pending.delete(job.id);
-    }
+    for (const job of deferred) tryPlace(job, !othersWaiting);
   }
 
   private compatible(a: Job, b: Job, cfg: BrokerConfig): boolean {
