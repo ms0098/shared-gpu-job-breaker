@@ -1,6 +1,7 @@
 import { Broker } from '../broker.js';
 import type { BrokerConfig } from '../config.js';
 import type { CostReport } from '../billing/costReport.js';
+import type { Priority } from '../domain/types.js';
 import type { ParsedTrace, TraceRow } from './traceParser.js';
 import { percentile, round } from './stats.js';
 
@@ -13,13 +14,19 @@ export interface TeamWaitStats {
   max_wait_min: number;
   started_within_10_min_pct: number;
   total_cost: number;
+  gpu_hours: number;
+  completed_gpu_hours: number;
+  preempted_gpu_hours: number;
+  requeued_jobs: number;
 }
+
+type WaitStats = Omit<TeamWaitStats, 'team' | 'total_cost' | 'gpu_hours' | 'completed_gpu_hours' | 'preempted_gpu_hours' | 'requeued_jobs'>;
 
 export interface PolicyResult {
   policy: string;
   config: Partial<BrokerConfig>;
   teams: TeamWaitStats[];
-  overall: Omit<TeamWaitStats, 'team' | 'total_cost'>;
+  overall: WaitStats;
   total_cost: number;
   idle_cost: number;
   idle_cost_percent: number;
@@ -27,6 +34,9 @@ export interface PolicyResult {
   failed_boots: number;
   capacity_errors: number;
   requeued_jobs: number;
+  /** Requeued jobs by priority: shows that only low-priority work is ever preempted. */
+  requeued_by_priority: Record<Priority, number>;
+  preempted_gpu_hours: number;
   /** Sum of team totals minus the provider bill, in cost units. Must be 0. */
   attribution_drift_units: number;
   cost_report: CostReport;
@@ -67,7 +77,7 @@ function toSubmit(row: TraceRow) {
   };
 }
 
-function waitStats(waits: number[]): Omit<TeamWaitStats, 'team' | 'total_cost'> {
+function waitStats(waits: number[]): WaitStats {
   return {
     jobs: waits.length,
     p50_wait_min: round(percentile(waits, 50)),
@@ -90,12 +100,21 @@ function summarize(broker: Broker, policy: string, config: Partial<BrokerConfig>
   }
 
   const report = broker.costReport();
-  const costByTeam = new Map(report.teams.map((t) => [t.team, t.total_cost]));
-  const teams = [...waitsByTeam.keys()].sort().map((team) => ({
-    team,
-    ...waitStats(waitsByTeam.get(team)!),
-    total_cost: costByTeam.get(team) ?? 0,
-  }));
+  const costByTeam = new Map(report.teams.map((t) => [t.team, t]));
+  const teams = [...waitsByTeam.keys()].sort().map((team) => {
+    const c = costByTeam.get(team);
+    return {
+      team,
+      ...waitStats(waitsByTeam.get(team)!),
+      total_cost: c?.total_cost ?? 0,
+      gpu_hours: c?.gpu_hours ?? 0,
+      completed_gpu_hours: c?.completed_gpu_hours ?? 0,
+      preempted_gpu_hours: c?.preempted_gpu_hours ?? 0,
+      requeued_jobs: c?.requeued_jobs ?? 0,
+    };
+  });
+  const requeuedByPriority: Record<Priority, number> = { low: 0, normal: 0, high: 0 };
+  for (const j of jobs) if (j.requeues > 0) requeuedByPriority[j.priority]++;
 
   const nodes = broker.provider.listNodes();
   const teamUnits = report.teams.reduce((s, t) => s + t.total_cost_units, 0);
@@ -111,6 +130,8 @@ function summarize(broker: Broker, policy: string, config: Partial<BrokerConfig>
     failed_boots: nodes.filter((n) => n.status === 'failed').length,
     capacity_errors: broker.capacityErrors(),
     requeued_jobs: jobs.filter((j) => j.requeues > 0).length,
+    requeued_by_priority: requeuedByPriority,
+    preempted_gpu_hours: report.bill.preempted_gpu_hours,
     attribution_drift_units: teamUnits - broker.providerBillUnits(),
     cost_report: report,
   };

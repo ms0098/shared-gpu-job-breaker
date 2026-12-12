@@ -25,8 +25,8 @@ function node(id: string, over: Partial<ProviderNode> = {}): ProviderNode {
 }
 
 let allocId = 0;
-function alloc(nodeId: string, team: string, gpus: number, start: number, end: number | null): Allocation {
-  return { id: ++allocId, jobId: `${team}-${allocId}`, nodeId, team, gpus, startedAt: start, endedAt: end, endReason: null };
+function alloc(nodeId: string, team: string, gpus: number, start: number, end: number | null, endReason: string | null = null, jobId?: string): Allocation {
+  return { id: ++allocId, jobId: jobId ?? `${team}-${allocId}`, nodeId, team, gpus, startedAt: start, endedAt: end, endReason };
 }
 
 describe('apportion', () => {
@@ -75,6 +75,33 @@ describe('buildCostReport', () => {
     expect(r.teams.find((t) => t.team === 'a')!.total_cost_units).toBe(expectedUnits / 2);
   });
 
+  it('splits GPU-hours into completed and preempted, and counts requeued jobs', () => {
+    const spot = node('spot', { interruptible: true, rateMicroPerHour: 1_575_000, status: 'reclaimed', terminatedAt: H });
+    const onDemand = node('od', { launchedAt: H, terminatedAt: 4 * H });
+    const r = buildCostReport(
+      [spot, onDemand],
+      [
+        alloc('spot', 'a', 2, 10 * MIN, H, 'reclaimed', 'job-1'), // lost attempt: 2 GPUs x 50 min
+        alloc('od', 'a', 2, H + 10 * MIN, 3 * H, 'completed', 'job-1'), // retry: 2 GPUs x 110 min
+        alloc('od', 'b', 1, H + 10 * MIN, 2 * H, 'completed'),
+      ],
+      0,
+      5 * H,
+      5 * H,
+    );
+    const a = r.teams.find((t) => t.team === 'a')!;
+    const b = r.teams.find((t) => t.team === 'b')!;
+    expect(a.preempted_gpu_hours).toBeCloseTo(100 / 60, 3);
+    expect(a.completed_gpu_hours).toBeCloseTo(220 / 60, 3);
+    expect(a.gpu_hours).toBe(round4(a.completed_gpu_hours + a.preempted_gpu_hours));
+    expect(a.requeued_jobs).toBe(1);
+    expect(a.job_count).toBe(1);
+    expect(b).toMatchObject({ requeued_jobs: 0, preempted_gpu_hours: 0 });
+    expect(r.bill.requeued_jobs).toBe(1);
+    // Preempted work is still paid for: totals still equal the bill exactly.
+    expect(r.teams.reduce((s, t) => s + t.total_cost_units, 0)).toBe(r.bill.total_cost_units);
+  });
+
   it('reports cost nobody can be charged for as unattributed', () => {
     const r = buildCostReport([node('lonely', { terminatedAt: H })], [], 0, H, H);
     expect(r.teams).toHaveLength(1);
@@ -119,3 +146,7 @@ describe('broker cost attribution', () => {
     expect(report.teams.reduce((s, t) => s + t.total_cost_units, 0)).toBe(b.providerBillUnits(start, b.now()));
   });
 });
+
+function round4(x: number): number {
+  return Math.round(x * 1e4) / 1e4;
+}

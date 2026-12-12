@@ -20,7 +20,7 @@ export const REPLAY_POLICIES: PolicySpec[] = [
   },
   {
     name: 'isolated+interruptible',
-    description: 'Isolated, with low-priority jobs on interruptible nodes (35% price)',
+    description: 'Isolated, with low-priority jobs only on interruptible nodes (35% price); normal/high always on-demand',
     config: { isolationMode: 'isolated', allowInterruptible: true },
   },
 ];

@@ -1,5 +1,5 @@
 import type { ProviderNode } from '../db/providerRepo.js';
-import type { Allocation } from '../domain/types.js';
+import { RECLAIMED, type Allocation } from '../domain/types.js';
 import { UNITS_PER_CENT, apportion, centsToDollars, unitsToDollars } from './money.js';
 import { nodeCostUnits, overlapSeconds } from './providerBill.js';
 
@@ -8,7 +8,14 @@ export const UNATTRIBUTED = '(unattributed)';
 export interface TeamCost {
   team: string;
   job_count: number;
+  /** All GPU-hours run in the window: completed_gpu_hours + preempted_gpu_hours. */
   gpu_hours: number;
+  /** GPU-hours of runs that were not cut short by a reclaim (finished, or still running). */
+  completed_gpu_hours: number;
+  /** GPU-hours of attempts lost when an interruptible node was reclaimed (work redone later). */
+  preempted_gpu_hours: number;
+  /** Jobs that had at least one run cut short by a reclaim in the window. */
+  requeued_jobs: number;
   compute_cost: number;
   attributed_idle_cost: number;
   total_cost: number;
@@ -26,12 +33,16 @@ export interface CostReport {
     idle_cost: number;
     idle_cost_percent: number;
     node_count: number;
+    preempted_gpu_hours: number;
+    requeued_jobs: number;
   };
 }
 
 interface TeamAcc {
   jobs: Set<string>;
+  requeued: Set<string>;
   gpuSeconds: number;
+  preemptedGpuSeconds: number;
   computeUnits: number;
   idleUnits: number;
 }
@@ -61,7 +72,7 @@ export function buildCostReport(
   const teams = new Map<string, TeamAcc>();
   const acc = (team: string): TeamAcc => {
     let a = teams.get(team);
-    if (!a) teams.set(team, (a = { jobs: new Set(), gpuSeconds: 0, computeUnits: 0, idleUnits: 0 }));
+    if (!a) teams.set(team, (a = { jobs: new Set(), requeued: new Set(), gpuSeconds: 0, preemptedGpuSeconds: 0, computeUnits: 0, idleUnits: 0 }));
     return a;
   };
 
@@ -91,6 +102,10 @@ export function buildCostReport(
       const t = acc(a.team);
       t.jobs.add(a.jobId);
       t.gpuSeconds += a.gpus * secs;
+      if (a.endReason === RECLAIMED) {
+        t.preemptedGpuSeconds += a.gpus * secs;
+        t.requeued.add(a.jobId);
+      }
       t.computeUnits += units;
       weights.set(a.team, (weights.get(a.team) ?? 0) + units);
       used += units;
@@ -127,11 +142,17 @@ export function buildCostReport(
 
   const rows: TeamCost[] = names.map((name, i) => {
     const t = teams.get(name)!;
+    const gpuHours = round(t.gpuSeconds / 3600, 4);
+    const preemptedHours = round(t.preemptedGpuSeconds / 3600, 4);
     const computeCents = Math.min(teamCents[i], Math.round(t.computeUnits / UNITS_PER_CENT));
     return {
       team: name,
       job_count: t.jobs.size,
-      gpu_hours: round(t.gpuSeconds / 3600, 4),
+      gpu_hours: gpuHours,
+      // Derived from the two rounded values so completed + preempted == gpu_hours exactly.
+      completed_gpu_hours: round(gpuHours - preemptedHours, 4),
+      preempted_gpu_hours: preemptedHours,
+      requeued_jobs: t.requeued.size,
       compute_cost: centsToDollars(computeCents),
       attributed_idle_cost: centsToDollars(teamCents[i] - computeCents),
       total_cost: centsToDollars(teamCents[i]),
@@ -150,6 +171,8 @@ export function buildCostReport(
       idle_cost: round(unitsToDollars(idleUnits), 2),
       idle_cost_percent: billUnits === 0 ? 0 : round((100 * idleUnits) / billUnits, 2),
       node_count: nodes.filter((n) => nodeCostUnits(n, start, end, now) > 0).length,
+      preempted_gpu_hours: round([...teams.values()].reduce((s, t) => s + t.preemptedGpuSeconds, 0) / 3600, 4),
+      requeued_jobs: [...teams.values()].reduce((s, t) => s + t.requeued.size, 0),
     },
   };
 }

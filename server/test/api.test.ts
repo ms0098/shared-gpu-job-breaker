@@ -71,7 +71,14 @@ describe('HTTP API', () => {
 
     const cost = await request(app).get('/api/cost').query({ start: '2025-03-10T00:00:00Z', end: '2025-03-10T06:00:00Z' });
     expect(cost.status).toBe(200);
-    expect(cost.body.teams[0]).toMatchObject({ team: 'nlp', job_count: 1, gpu_hours: 1.5 });
+    expect(cost.body.teams[0]).toMatchObject({
+      team: 'nlp',
+      job_count: 1,
+      gpu_hours: 1.5,
+      completed_gpu_hours: 1.5,
+      preempted_gpu_hours: 0,
+      requeued_jobs: 0,
+    });
     expect(cost.body.teams[0].total_cost).toBe(cost.body.bill.total_cost);
     expect((await request(app).get('/api/cost').query({ start: 'yesterday' })).status).toBe(400);
   });

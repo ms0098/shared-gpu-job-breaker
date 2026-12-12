@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parseTrace, type ParsedTrace } from './traceParser.js';
 import { REPLAY_POLICIES, type PolicySpec } from './policies.js';
 import { runReplay, type PolicyResult } from './replayRunner.js';
+import { computeFindings, type KeyFindings } from './findings.js';
 
 export interface ReplaySummary {
   trace: {
@@ -14,10 +15,12 @@ export interface ReplaySummary {
     invalid: ParsedTrace['invalid'];
   };
   results: PolicyResult[];
+  findings: KeyFindings;
 }
 
 export function compareFromCsv(csv: string, policies: PolicySpec[] = REPLAY_POLICIES, seed?: number): ReplaySummary {
   const trace = parseTrace(csv);
+  const results = policies.map((p) => runReplay(trace, p.name, seed === undefined ? p.config : { ...p.config, seed }));
   return {
     trace: {
       valid_rows: trace.rows.length,
@@ -28,7 +31,8 @@ export function compareFromCsv(csv: string, policies: PolicySpec[] = REPLAY_POLI
       duplicates: trace.duplicates,
       invalid: trace.invalid,
     },
-    results: policies.map((p) => runReplay(trace, p.name, seed === undefined ? p.config : { ...p.config, seed })),
+    results,
+    findings: computeFindings(trace, results),
   };
 }
 

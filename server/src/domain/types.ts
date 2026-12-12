@@ -58,6 +58,9 @@ export interface BrokerNode {
   idleSince: number | null;
 }
 
+/** Allocation end reason for a run cut short because its interruptible node was reclaimed. */
+export const RECLAIMED = 'reclaimed';
+
 /** One continuous run of a job on a node. A requeued job has several. */
 export interface Allocation {
   id: number;

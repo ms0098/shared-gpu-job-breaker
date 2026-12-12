@@ -73,6 +73,27 @@ describe('trace replay', () => {
     }
   });
 
+  it('derives key findings from the data and never preempts normal/high work', () => {
+    const s = compareFromCsv(TRACE);
+    const f = s.findings;
+    expect(f.cold_start.boot_minutes).toEqual([4, 8]);
+    expect(f.cold_start.p50_range[0]).toBeGreaterThanOrEqual(0);
+    expect(f.burst).toMatchObject({ team: 'vision', jobs: 158, fleet_gpu_cap: 80 });
+    expect(f.burst!.gpus_requested).toBeGreaterThan(f.burst!.fleet_gpu_cap);
+    expect(f.interruptible!.low_priority_gpu_hour_share_pct).toBe(22.2);
+    expect(f.interruptible!.compute_savings_pct).toBeGreaterThan(0);
+    for (const r of s.results) {
+      expect(r.requeued_by_priority.normal).toBe(0);
+      expect(r.requeued_by_priority.high).toBe(0);
+      for (const t of r.teams) {
+        expect(t.gpu_hours).toBeCloseTo(t.completed_gpu_hours + t.preempted_gpu_hours, 3);
+      }
+    }
+    const spot = s.results.find((r) => r.policy === 'isolated+interruptible')!;
+    expect(spot.requeued_jobs).toBe(spot.requeued_by_priority.low);
+    expect(spot.teams.reduce((n, t) => n + t.requeued_jobs, 0)).toBe(spot.requeued_jobs);
+  });
+
   it('is deterministic and compares policies', () => {
     const csv = TRACE.split('\n').slice(0, 120).join('\n');
     const a = compareFromCsv(csv);

@@ -8,7 +8,7 @@ import { NodeRepo } from './db/nodeRepo.js';
 import { buildCostReport, type CostReport } from './billing/costReport.js';
 import { providerBill } from './billing/providerBill.js';
 import type { BrokerNode, GpuCount, Job, JobStatus, Outcome, Priority } from './domain/types.js';
-import { TERMINAL_STATUSES } from './domain/types.js';
+import { RECLAIMED, TERMINAL_STATUSES } from './domain/types.js';
 import { FakeCloudProvider } from './provider/fakeCloudProvider.js';
 import type { NodeType } from './provider/catalog.js';
 import { Scheduler, type SchedulerContext } from './scheduler/scheduler.js';
@@ -73,7 +73,7 @@ export class Broker implements SchedulerContext {
       onNodeReady: (id) => this.handleNodeReady(id),
       onNodeFailed: (id) => this.handleNodeEnded(id, 'failed'),
       onReclaimNotice: (id) => this.handleReclaimNotice(id),
-      onNodeReclaimed: (id) => this.handleNodeEnded(id, 'terminated', 'reclaimed'),
+      onNodeReclaimed: (id) => this.handleNodeEnded(id, 'terminated', RECLAIMED),
     });
     this.clock.on('job.end', (e) => this.handleJobEnd(e.ref));
     this.clock.on('node.reap', (e) => this.handleReap(e.ref));

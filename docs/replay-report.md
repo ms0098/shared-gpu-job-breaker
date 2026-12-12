@@ -1,5 +1,11 @@
 # Trace replay report
 
+## Key Findings & Trade-Offs
+
+- **Cold-start floor.** Overall p50 waits (4.2–6.7 min: 4.2 min shared, 5.7 min isolated, 6.7 min isolated+interruptible) sit at the provider's 4–8 minute boot window. A job that cannot reuse a warm node waits at least one boot, so the median is bounded by node start-up, not by the scheduler. Teams whose jobs usually find a warm node have p50 = 0.
+- **2025-03-05 `vision` burst.** 158 jobs (158 GPUs, ~31 min each) were submitted within 5 minutes from 06:10 UTC. That exceeds the hard cap of 10 nodes (80 GPUs), so the burst has to run in several waves. `vision` p50: 24.6 min shared, 38.8 min isolated, 51.9 min isolated+interruptible. This queueing comes from the cap, not from a scheduler defect, and the fairness rule keeps it from spilling onto other teams.
+- **Interruptible trade-off.** Only `low`-priority jobs (22.2% of trace GPU-hours) are eligible. `isolated+interruptible` vs `isolated`: compute cost −8.6%, total bill −14.8%. Requeued jobs by priority: low 10, normal 0, high 0; 65.8 GPU-hours were lost to reclaims and redone. `normal` and `high` work is never preempted.
+
 ## Data cleaning
 
 - valid rows replayed: **478**
@@ -26,39 +32,41 @@
 
 ## Policy comparison
 
-| policy | total cost | idle cost | idle % | p50 / p90 / p99 wait (min) | started ≤10 min | nodes | failed boots | capacity errors | requeued | drift |
-|---|---|---|---|---|---|---|---|---|---|---|
-| shared | $3199.14 | $962.27 | 30.08% | 4.2 / 73.8 / 94.3 | 69.5% | 106 | 5 | 12 | 0 | 0 |
-| isolated | $3423.36 | $1170.40 | 34.19% | 5.7 / 121.7 / 153.1 | 63.4% | 160 | 7 | 19 | 0 | 0 |
-| isolated+interruptible | $2918.08 | $858.49 | 29.42% | 6.7 / 113.6 / 146.2 | 60% | 209 | 11 | 26 | 10 | 0 |
+> **Interruptible routing rule:** Only `low`-priority jobs are eligible for interruptible nodes (35% price, reclaimable with 2 minutes notice). `normal` and `high` jobs always run on on-demand nodes and are never preempted. A reclaimed job is requeued, restarts from scratch, and its retry runs on-demand.
 
-### shared: wait time and cost per team (minutes)
+| policy | total cost | idle cost | idle % | p50 / p90 / p99 wait (min) | started ≤10 min | nodes | failed boots | capacity errors | requeued (low / normal / high) | preempted GPU-h | drift |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| shared | $3199.14 | $962.27 | 30.08% | 4.2 / 73.8 / 94.3 | 69.5% | 106 | 5 | 12 | 0 (0 / 0 / 0) | 0.0 | 0 |
+| isolated | $3423.36 | $1170.40 | 34.19% | 5.7 / 121.7 / 153.1 | 63.4% | 160 | 7 | 19 | 0 (0 / 0 / 0) | 0.0 | 0 |
+| isolated+interruptible | $2918.08 | $858.49 | 29.42% | 6.7 / 113.6 / 146.2 | 60% | 209 | 11 | 26 | 10 (10 / 0 / 0) | 65.8 | 0 |
 
-| team | jobs | p50 | p90 | p99 | max | started ≤10 min | gpu-hours | idle cost attributed | total cost |
-|---|---|---|---|---|---|---|---|---|---|
-| forecast | 63 | 0 | 4 | 7.3 | 7.3 | 100% | 166.85 | $149.75 | $329.26 |
-| nlp | 80 | 0 | 7.2 | 19.5 | 19.5 | 96.3% | 365.65 | $201.08 | $596.04 |
-| platform | 24 | 0 | 1 | 4.7 | 4.7 | 100% | 192.85 | $160.83 | $365.65 |
-| speech | 56 | 4.7 | 7.6 | 22.7 | 22.7 | 92.9% | 985.6 | $163.18 | $1211.03 |
-| vision | 255 | 24.6 | 85.2 | 97.1 | 97.5 | 45.5% | 381.4167 | $287.44 | $697.16 |
+### shared: wait time (minutes), GPU-hours and cost per team
 
-### isolated: wait time and cost per team (minutes)
+| team | jobs | p50 | p90 | p99 | max | started ≤10 min | GPU-h total | completed GPU-h | preempted GPU-h | requeued jobs | idle cost attributed | total cost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| forecast | 63 | 0 | 4 | 7.3 | 7.3 | 100% | 166.9 | 166.9 | 0.0 | 0 | $149.75 | $329.26 |
+| nlp | 80 | 0 | 7.2 | 19.5 | 19.5 | 96.3% | 365.7 | 365.7 | 0.0 | 0 | $201.08 | $596.04 |
+| platform | 24 | 0 | 1 | 4.7 | 4.7 | 100% | 192.9 | 192.9 | 0.0 | 0 | $160.83 | $365.65 |
+| speech | 56 | 4.7 | 7.6 | 22.7 | 22.7 | 92.9% | 985.6 | 985.6 | 0.0 | 0 | $163.18 | $1211.03 |
+| vision | 255 | 24.6 | 85.2 | 97.1 | 97.5 | 45.5% | 381.4 | 381.4 | 0.0 | 0 | $287.44 | $697.16 |
 
-| team | jobs | p50 | p90 | p99 | max | started ≤10 min | gpu-hours | idle cost attributed | total cost |
-|---|---|---|---|---|---|---|---|---|---|
-| forecast | 63 | 0 | 9.1 | 22.1 | 22.1 | 90.5% | 166.85 | $121.15 | $303.63 |
-| nlp | 80 | 4.3 | 7.7 | 23 | 23 | 95% | 365.65 | $176.65 | $575.24 |
-| platform | 24 | 0 | 6.3 | 7.7 | 7.7 | 100% | 192.85 | $308.63 | $513.99 |
-| speech | 56 | 5.7 | 14.4 | 31.4 | 31.4 | 85.7% | 985.6 | $251.63 | $1301.62 |
-| vision | 255 | 38.8 | 142 | 154.4 | 160.4 | 38.4% | 381.4167 | $312.34 | $728.88 |
+### isolated: wait time (minutes), GPU-hours and cost per team
 
-### isolated+interruptible: wait time and cost per team (minutes)
+| team | jobs | p50 | p90 | p99 | max | started ≤10 min | GPU-h total | completed GPU-h | preempted GPU-h | requeued jobs | idle cost attributed | total cost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| forecast | 63 | 0 | 9.1 | 22.1 | 22.1 | 90.5% | 166.9 | 166.9 | 0.0 | 0 | $121.15 | $303.63 |
+| nlp | 80 | 4.3 | 7.7 | 23 | 23 | 95% | 365.7 | 365.7 | 0.0 | 0 | $176.65 | $575.24 |
+| platform | 24 | 0 | 6.3 | 7.7 | 7.7 | 100% | 192.9 | 192.9 | 0.0 | 0 | $308.63 | $513.99 |
+| speech | 56 | 5.7 | 14.4 | 31.4 | 31.4 | 85.7% | 985.6 | 985.6 | 0.0 | 0 | $251.63 | $1301.62 |
+| vision | 255 | 38.8 | 142 | 154.4 | 160.4 | 38.4% | 381.4 | 381.4 | 0.0 | 0 | $312.34 | $728.88 |
 
-| team | jobs | p50 | p90 | p99 | max | started ≤10 min | gpu-hours | idle cost attributed | total cost |
-|---|---|---|---|---|---|---|---|---|---|
-| forecast | 63 | 4.5 | 11.7 | 79.2 | 79.2 | 85.7% | 182.8594 | $167.16 | $320.34 |
-| nlp | 80 | 4.1 | 8 | 37.2 | 37.2 | 90% | 365.65 | $173.26 | $548.02 |
-| platform | 24 | 4.1 | 26.1 | 67.6 | 67.6 | 87.5% | 232.7383 | $234.20 | $449.96 |
-| speech | 56 | 5.9 | 20.5 | 57.7 | 57.7 | 83.9% | 985.6 | $139.95 | $1091.63 |
-| vision | 255 | 51.9 | 132 | 147 | 148.2 | 36.5% | 391.2806 | $143.92 | $508.13 |
+### isolated+interruptible: wait time (minutes), GPU-hours and cost per team
+
+| team | jobs | p50 | p90 | p99 | max | started ≤10 min | GPU-h total | completed GPU-h | preempted GPU-h | requeued jobs | idle cost attributed | total cost |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| forecast | 63 | 4.5 | 11.7 | 79.2 | 79.2 | 85.7% | 182.9 | 166.9 | 16.0 | 5 | $167.16 | $320.34 |
+| nlp | 80 | 4.1 | 8 | 37.2 | 37.2 | 90% | 365.7 | 365.7 | 0.0 | 0 | $173.26 | $548.02 |
+| platform | 24 | 4.1 | 26.1 | 67.6 | 67.6 | 87.5% | 232.7 | 192.9 | 39.9 | 2 | $234.20 | $449.96 |
+| speech | 56 | 5.9 | 20.5 | 57.7 | 57.7 | 83.9% | 985.6 | 985.6 | 0.0 | 0 | $139.95 | $1091.63 |
+| vision | 255 | 51.9 | 132 | 147 | 148.2 | 36.5% | 391.3 | 381.4 | 9.9 | 3 | $143.92 | $508.13 |
 
