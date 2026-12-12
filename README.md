@@ -4,7 +4,7 @@ A service that accepts GPU jobs from teams, places them on rented cloud nodes, s
 
 - **Backend:** Node.js + TypeScript + Express, `better-sqlite3` for restart-safe state
 - **Frontend:** Angular 22 (standalone components, signals), polling every 2 s
-- **Tests:** Vitest, 61 tests, about 1.5 s
+- **Tests:** Vitest, 63 tests, a few seconds
 
 > The brief prefers Python. This submission uses TypeScript end to end, as requested for this build, so the backend and the Angular client share one language.
 
@@ -99,7 +99,7 @@ All bodies and responses are JSON. Timestamps are ISO-8601 UTC.
 | `POST /api/jobs/:id/cancel` | cancel a queued or running job (409 if already finished); a running job frees its GPUs immediately |
 | `POST /api/jobs/:id/complete` | `{outcome}`: report completion of a running job (the alternative to simulated completion) |
 | `GET /api/nodes?all=true` | alive nodes (or all, with `all=true`) with used GPUs, idle minutes and owner team |
-| `GET /api/cost?start=&end=` | per-team cost report for a window (default: all history up to now) |
+| `GET /api/cost?start=&end=` | per-team cost report for a window (default: all history up to now): `job_count`, `gpu_hours`, `completed_gpu_hours`, `preempted_gpu_hours`, `requeued_jobs`, `compute_cost`, `attributed_idle_cost`, `total_cost` |
 | `GET /api/state` | simulated time, next event, job counts, outage/backoff status, config |
 | `POST /api/clock/advance` | `{minutes}` or `{until_idle: true}` |
 | `GET/PATCH /api/config` | `{isolation_mode, idle_timeout_minutes, allow_interruptible}` |
@@ -142,6 +142,9 @@ A team alone in the system loses at most 2 of 10 node slots. That is the price o
 
 Isolation is a **switch, not a hard-coded choice**. In the replay it costs about 6–9% more and makes p90 waits clearly worse (see below). The trade-off belongs to Security and Finance, so the broker makes it one config change and shows the price.
 
+### Interruptible routing rule
+**Only `low`-priority jobs are eligible for interruptible nodes** (35% price, reclaimable with 2 minutes' notice), and only when `allow_interruptible` is on. `normal` and `high` jobs always run on on-demand nodes, so they are **never preempted**. Engineers who said "my job should start within 10 minutes" are protected from losing work to a reclaim. The rule also appears in the replay report and as a badge on the UI's Cost and Replay panels.
+
 ### Provider failures (the Platform team "cannot be paged every week")
 - `CapacityUnavailable` → **exponential backoff** (1, 2, 4, 8, 15 min cap) driven by a scheduled clock event. No tight loop: a 30-minute outage costs about 5 launch attempts (tested). During backoff, jobs still go onto existing nodes.
 - Failed boot → the node is marked failed. Its reserved jobs are simply re-placed on the next pass.
@@ -157,7 +160,9 @@ Money is held in exact integer units (micro-dollars-per-hour × seconds; every p
 - **Idle cost** of a node (boot time, idle time, unused GPUs, minimum-charge padding) goes to **the teams that ran on that node in the window, in proportion to their compute there**: whoever caused the node to exist pays for its waste. This answers Finance's "who is accountable?", and it rewards teams whose jobs pack well.
 - Nodes **nobody** ran on in the window (failed boots, nodes idling out) are spread over all active teams by compute. If no team was active, the cost is reported as `(unattributed)`.
 - Splits use largest-remainder apportionment, first in cost units, then again when rounding to cents. **Σ team totals == provider invoice exactly**, both in units and in displayed cents. The replay checks this (`drift` column, always 0) and the CLI exits non-zero if it isn't.
-- `gpu_hours` = requested GPUs × hours run in the window. `job_count` = jobs that ran in the window.
+- `gpu_hours` = requested GPUs × hours run in the window, split into `completed_gpu_hours` (runs not cut short by a reclaim, including runs that ended `failed`/`cancelled` and runs still in progress) and `preempted_gpu_hours` (attempts lost when an interruptible node was reclaimed, then redone). `completed + preempted == gpu_hours` exactly.
+- `requeued_jobs` = jobs with at least one run cut short by a reclaim in the window. `job_count` = jobs that ran in the window.
+- Preempted attempts were really paid for, so they stay in the team's compute cost. The bill reconciliation (`drift = 0`) is unchanged.
 
 ### Restart safety
 The clock (`sim_clock_ms`), event queue, jobs, nodes, allocations, provider nodes, RNG states and outage calendar are all in SQLite. On start, the broker reloads everything, **resumes at the saved simulated time** (never 0, never wall-clock), keeps alive nodes billing, and runs a scheduling pass. A test runs the same scenario with and without a restart in the middle and gets **bit-identical** results.
@@ -188,7 +193,7 @@ Duplicates within the vision burst are identical to the second. They could be tw
 |---|---|---|---|---|---|
 | **shared** (default) | **$3,199.14** | 30.1% | **4.2 / 73.8 / 94.3** | **69.5%** | 106 |
 | isolated | $3,423.36 | 34.2% | 5.7 / 121.7 / 153.1 | 63.4% | 160 |
-| isolated + interruptible (low priority) | $2,918.08 | 29.4% | 6.7 / 113.6 / 146.2 | 60.0% | 209 |
+| isolated + interruptible (`low` only) | $2,918.08 | 29.4% | 6.7 / 113.6 / 146.2 | 60.0% | 209 |
 
 Per team (shared): p50 / p90 / p99 wait, total cost.
 
@@ -200,10 +205,16 @@ Per team (shared): p50 / p90 / p99 wait, total cost.
 | speech | 56 | 4.7 | 7.6 | 22.7 | 92.9% | $1,211.03 |
 | vision | 255 | 24.6 | 85.2 | 97.1 | 45.5% | $697.16 |
 
+### Key Findings & Trade-Offs
+These are computed from the replay on every run (see `server/src/replay/findings.ts`), so they stay true if the trace, seed or scheduler changes.
+- **Cold-start floor.** Overall p50 waits are **4.2–6.7 min** (4.2 shared, 5.7 isolated, 6.7 isolated+interruptible). They sit at the provider's **4–8 minute boot window**: a job that cannot reuse a warm node waits at least one boot, so the median is bounded by node start-up, not by the scheduler. Teams whose jobs usually find a warm node (forecast, nlp, platform in `shared`) have p50 = 0.
+- **2025-03-05 `vision` burst.** **158** 1-GPU jobs (~31 min each; 158 after removing exact duplicates) arrived within 5 minutes from 06:10 UTC. That is about twice the hard cap of 10 nodes (**80 GPUs**), so the burst has to run in at least two waves. `vision` p50 is **24.6 min shared vs 38.8 min isolated** (51.9 min isolated+interruptible). This queueing comes from the provider cap, not from a scheduler defect, and the fairness rule keeps it from spilling onto the other teams.
+- **Interruptible trade-off.** Restricting interruptible nodes to `low`-priority jobs (**22.2%** of trace GPU-hours) gives **−8.6% compute cost** (−14.8% total bill) for `isolated+interruptible` vs `isolated`. All **10 requeued jobs were `low` priority: 0 `normal`, 0 `high`**. 65.8 GPU-hours were lost to reclaims and redone.
+
 **Reading the numbers**
 - **Every team except vision starts > 90% of jobs within 10 minutes.** Vision's tail is its own 160-job burst: 160 GPUs requested at once against a hard ceiling of 80 GPUs (10 × gpu-l). The fairness rule keeps that burst from spilling onto the other teams, which is its purpose. Speech's p50 of ~5 min is mostly the 4–8 min boot of its 8-GPU nodes.
 - **Isolation costs about 7% more on this seed (6–9% across seeds 1–3)** and roughly doubles the vision tail, because isolated teams cannot share partly used nodes. If Security's rule is non-negotiable, the cost is known and moderate. My recommendation: run `isolated` only for teams whose data actually requires it (a per-team flag is listed below as next work).
-- **Interruptible nodes for low-priority jobs save about 15% over isolated on-demand**, at the cost of 10 requeued jobs and slower low-priority starts. Worth enabling for teams that can tolerate a restart.
+- **Interruptible nodes for low-priority jobs save about 15% of the bill over isolated on-demand** (8.6% of compute cost; the rest comes from cheaper idle time), at the cost of 10 requeued low-priority jobs (65.8 GPU-hours redone) and slower low-priority starts. Worth enabling for teams that can tolerate a restart.
 - **Where the 30% idle cost comes from.** Finance's "a third is idle" reproduces almost exactly. Breakdown for shared (seed 42):
 
   | source | cost | share of bill |
@@ -237,14 +248,14 @@ Per team (shared): p50 / p90 / p99 wait, total cost.
 7. Multi-node jobs, and real provider adapters behind the same interface.
 
 ## Tests
-`npm test` runs 61 Vitest tests in about 1.5 s:
+`npm test` runs 63 Vitest tests in a few seconds:
 - **clock:** chronological order, tie order, cascading events, persistence.
 - **provider:** boot window, ~3% failure rate over 3,000 launches, determinism, the 10-node cap, forced and bursty outages, the 10-minute minimum, interruptible pricing.
 - **placement & queue order:** best fit, isolation, interruptible eligibility, node sizing, priority, aging.
 - **scheduler:** ends at `actual_minutes` (never the estimate), failed/cancelled outcomes, node reuse, cancel frees GPUs, reaper timing, never > 10 nodes, backoff without tight loop, work continues during outages, fairness under a 120-job burst, reclaim + requeue, idempotency, relaunch after a failed boot.
-- **billing:** apportionment, compute/idle split, minimum charge, orphan nodes, window clipping, **Σ teams == invoice to the unit**.
+- **billing:** apportionment, compute/idle split, completed vs preempted GPU-hours and requeue counts, minimum charge, orphan nodes, window clipping, **Σ teams == invoice to the unit**.
 - **restart:** resume mid-flight; identical results with and without a restart in the middle.
-- **replay:** offsets, sorting, duplicates (including the offset-disguised one), invalid rows, the real trace, full replay with zero drift, determinism.
+- **replay:** offsets, sorting, duplicates (including the offset-disguised one), invalid rows, the real trace, full replay with zero drift, computed key findings, no `normal`/`high` job ever requeued, determinism.
 - **API:** 201/200 idempotency, 400 for gpus 3/16/0/1.5/"2", 404/409, clock, cost window, config, outage, replay.
 
 ## AI usage

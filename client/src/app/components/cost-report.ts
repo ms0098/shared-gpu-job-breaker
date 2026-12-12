@@ -2,12 +2,14 @@ import { Component, inject } from '@angular/core';
 import { CurrencyPipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { BrokerStore } from '../core/broker-store';
+import { PolicyBadge } from './policy-badge';
 
 /** Cost per team for a time window; team totals always add up to the bill. */
 @Component({
   selector: 'app-cost-report',
-  imports: [CurrencyPipe, DecimalPipe, FormsModule],
+  imports: [CurrencyPipe, DecimalPipe, FormsModule, PolicyBadge],
   template: `
+    <app-policy-badge />
     <form class="window" (ngSubmit)="apply()">
       <label>From (UTC) <input type="datetime-local" name="start" [(ngModel)]="start" /></label>
       <label>To (UTC) <input type="datetime-local" name="end" [(ngModel)]="end" /></label>
@@ -25,7 +27,7 @@ import { BrokerStore } from '../core/broker-store';
       @if (c.teams.length) {
         <table>
           <thead>
-            <tr><th>Team</th><th class="num">Jobs</th><th class="num">GPU-hours</th><th class="num">Compute</th><th class="num">Idle attributed</th><th class="num">Total</th><th>Share</th></tr>
+            <tr><th>Team</th><th class="num">Jobs</th><th class="num">GPU-hours</th><th class="num" title="GPU-hours of runs not cut short by a reclaim">Completed</th><th class="num" title="GPU-hours lost when an interruptible node was reclaimed">Preempted</th><th class="num">Requeued</th><th class="num">Compute</th><th class="num">Idle attributed</th><th class="num">Total</th><th>Share</th></tr>
           </thead>
           <tbody>
             @for (t of c.teams; track t.team) {
@@ -33,6 +35,9 @@ import { BrokerStore } from '../core/broker-store';
                 <td>{{ t.team }}</td>
                 <td class="num">{{ t.job_count }}</td>
                 <td class="num">{{ t.gpu_hours | number: '1.0-2' }}</td>
+                <td class="num">{{ t.completed_gpu_hours | number: '1.0-2' }}</td>
+                <td class="num" [class.warn]="t.preempted_gpu_hours > 0">{{ t.preempted_gpu_hours | number: '1.0-2' }}</td>
+                <td class="num">{{ t.requeued_jobs }}</td>
                 <td class="num">{{ t.compute_cost | currency }}</td>
                 <td class="num">{{ t.attributed_idle_cost | currency }}</td>
                 <td class="num"><strong>{{ t.total_cost | currency }}</strong></td>
@@ -41,7 +46,7 @@ import { BrokerStore } from '../core/broker-store';
             }
           </tbody>
           <tfoot>
-            <tr><td>Total</td><td></td><td></td><td></td><td></td><td class="num"><strong>{{ c.bill.total_cost | currency }}</strong></td><td></td></tr>
+            <tr><td>Total</td><td></td><td></td><td></td><td class="num">{{ c.bill.preempted_gpu_hours | number: '1.0-2' }}</td><td class="num">{{ c.bill.requeued_jobs }}</td><td></td><td></td><td class="num"><strong>{{ c.bill.total_cost | currency }}</strong></td><td></td></tr>
           </tfoot>
         </table>
       } @else {
@@ -63,6 +68,7 @@ import { BrokerStore } from '../core/broker-store';
     .share { width: 20%; }
     .share span { display: block; height: 0.6rem; background: var(--accent); border-radius: 2px; }
     .bad { color: var(--bad); }
+    .warn { color: var(--warn); }
     .note { font-size: 0.78rem; margin-top: 0.6rem; }
     tfoot td { border-top: 2px solid var(--border); }
   `,

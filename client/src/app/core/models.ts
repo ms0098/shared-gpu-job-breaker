@@ -60,6 +60,9 @@ export interface TeamCost {
   team: string;
   job_count: number;
   gpu_hours: number;
+  completed_gpu_hours: number;
+  preempted_gpu_hours: number;
+  requeued_jobs: number;
   compute_cost: number;
   attributed_idle_cost: number;
   total_cost: number;
@@ -74,6 +77,8 @@ export interface CostReport {
     idle_cost: number;
     idle_cost_percent: number;
     node_count: number;
+    preempted_gpu_hours: number;
+    requeued_jobs: number;
   };
 }
 
@@ -95,12 +100,16 @@ export interface TeamWaitStats {
   max_wait_min: number;
   started_within_10_min_pct: number;
   total_cost: number;
+  gpu_hours: number;
+  completed_gpu_hours: number;
+  preempted_gpu_hours: number;
+  requeued_jobs: number;
 }
 
 export interface PolicyResult {
   policy: string;
   teams: TeamWaitStats[];
-  overall: Omit<TeamWaitStats, 'team' | 'total_cost'>;
+  overall: Pick<TeamWaitStats, 'jobs' | 'p50_wait_min' | 'p90_wait_min' | 'p99_wait_min' | 'max_wait_min' | 'started_within_10_min_pct'>;
   total_cost: number;
   idle_cost: number;
   idle_cost_percent: number;
@@ -108,7 +117,32 @@ export interface PolicyResult {
   failed_boots: number;
   capacity_errors: number;
   requeued_jobs: number;
+  requeued_by_priority: Record<Priority, number>;
+  preempted_gpu_hours: number;
   attribution_drift_units: number;
+}
+
+export interface KeyFindings {
+  cold_start: { boot_minutes: [number, number]; overall_p50_by_policy: Record<string, number>; p50_range: [number, number] };
+  burst: {
+    team: string;
+    jobs: number;
+    gpus_requested: number;
+    window_start: string;
+    window_minutes: number;
+    mean_actual_minutes: number;
+    fleet_gpu_cap: number;
+    team_p50_by_policy: Record<string, number>;
+  } | null;
+  interruptible: {
+    low_priority_gpu_hour_share_pct: number;
+    baseline_policy: string;
+    interruptible_policy: string;
+    compute_savings_pct: number;
+    total_savings_pct: number;
+    requeued_by_priority: Record<Priority, number>;
+    preempted_gpu_hours: number;
+  } | null;
 }
 
 export interface ReplaySummary {
@@ -122,4 +156,5 @@ export interface ReplaySummary {
     duplicates: { line: number; duplicateOfLine: number; raw: string }[];
   };
   results: PolicyResult[];
+  findings: KeyFindings;
 }
