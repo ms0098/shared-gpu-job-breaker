@@ -1,0 +1,53 @@
+<header>
+  <div class="brand">
+    <h1>GPU Job Broker</h1>
+    <span class="muted">Northwind Labs · shared GPU pool (simulated)</span>
+  </div>
+  @if (store.state(); as s) {
+    <div class="counts">
+      <span class="pill status-queued">{{ s.job_counts.queued ?? 0 }} queued</span>
+      <span class="pill status-running">{{ s.job_counts.running ?? 0 }} running</span>
+      <span class="pill status-succeeded">{{ s.job_counts.succeeded ?? 0 }} succeeded</span>
+      <span class="pill status-failed">{{ s.job_counts.failed ?? 0 }} failed</span>
+      <span class="pill status-cancelled">{{ s.job_counts.cancelled ?? 0 }} cancelled</span>
+    </div>
+  }
+</header>
+
+@if (store.error(); as err) {
+  <div class="banner" role="alert">
+    {{ err }}
+    <button class="small" (click)="store.error.set(null)">Dismiss</button>
+  </div>
+}
+
+<main>
+  <section class="card wide">
+    <app-sim-controls />
+  </section>
+
+  <section class="card wide">
+    <h2>Submit a job</h2>
+    <app-submit-job />
+  </section>
+
+  <section class="card">
+    <h2>Queue</h2>
+    <app-queue-table />
+  </section>
+
+  <section class="card">
+    <h2>Nodes</h2>
+    <app-nodes-panel />
+  </section>
+
+  <section class="card">
+    <h2>Cost report</h2>
+    <app-cost-report />
+  </section>
+
+  <section class="card">
+    <h2>Trace replay &amp; policy comparison</h2>
+    <app-replay-panel />
+  </section>
+</main>

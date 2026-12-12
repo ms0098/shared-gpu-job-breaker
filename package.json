@@ -1,0 +1,19 @@
+{
+  "name": "gpu-job-broker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared GPU Job Broker: scheduler, fake cloud, cost attribution, trace replay, Angular UI",
+  "scripts": {
+    "postinstall": "npm --prefix server ci && npm --prefix client ci",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm run build && npm --prefix server start",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client start",
+    "test": "npm --prefix server test",
+    "typecheck": "npm --prefix server run typecheck",
+    "replay": "npm --prefix server run replay --"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

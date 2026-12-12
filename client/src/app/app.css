@@ -1,0 +1,11 @@
+:host { display: block; max-width: 1500px; margin: 0 auto; padding: 1rem 1.25rem 2rem; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
+.brand { display: flex; flex-direction: column; }
+h1 { margin: 0; font-size: 1.4rem; }
+.counts { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.1rem; min-width: 0; overflow-x: auto; }
+.card.wide { grid-column: 1 / -1; }
+h2 { margin: 0 0 0.75rem; font-size: 1.05rem; }
+.banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 8px; padding: 0.6rem 0.9rem; margin-bottom: 1rem; }
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; } }

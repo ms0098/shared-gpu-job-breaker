@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "broker",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/dist/src/index.js"],
+      "port": 3000
+    }
+  ]
+}
