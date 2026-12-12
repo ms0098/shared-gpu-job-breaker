@@ -13,9 +13,13 @@ export interface NodeSlot {
   teams: Set<string>;
 }
 
-/** Only low-priority jobs may go on interruptible nodes (if the feature is on). */
+/**
+ * Only low-priority jobs go on interruptible nodes (if the feature is on), and only
+ * until they are reclaimed once: a reclaimed job restarts from scratch, so its retry
+ * runs on-demand to guarantee it finishes.
+ */
 export function wantsInterruptible(job: Job, allowInterruptible: boolean): boolean {
-  return allowInterruptible && job.priority === 'low';
+  return allowInterruptible && job.priority === 'low' && job.requeues === 0;
 }
 
 export function canHost(slot: NodeSlot, job: Job, mode: IsolationMode, allowInterruptible: boolean): boolean {
